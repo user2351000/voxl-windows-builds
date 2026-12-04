@@ -14,6 +14,5 @@ the executable, its SHA-256 checksum, and corresponding source archives.
 
 voxl is MIT-licensed. Its Windows executable links x264, so upstream documents
 the executable and anything distributing it as GPL-2.0. Each release includes
-the voxl source and the x264 source plus the vcpkg port patches used to build
-it. The x264 source bundle is generated from the exact source tree used by the
-build.
+the voxl source and the exact native dependency source trees and vcpkg port
+patches used to build it.

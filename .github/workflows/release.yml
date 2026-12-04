@@ -100,28 +100,25 @@ jobs:
             throw 'Could not archive the upstream voxl source.'
           }
 
-          $x264BuildTrees = Join-Path $env:VCPKG_ROOT 'buildtrees\x264\src'
-          $x264Source = Get-ChildItem $x264BuildTrees -Directory -ErrorAction Stop |
-            Where-Object { Test-Path (Join-Path $_.FullName 'configure') } |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-          if (-not $x264Source) {
-            throw "Could not locate the x264 source used by vcpkg under $x264BuildTrees."
+          $nativeBundle = Join-Path $env:RUNNER_TEMP 'native-source-bundle'
+          New-Item -ItemType Directory -Force $nativeBundle | Out-Null
+          foreach ($port in @('x264', 'libyuv', 'opus')) {
+            $sourcePath = Join-Path $env:VCPKG_ROOT "buildtrees\$port\src"
+            $portPath = Join-Path $env:VCPKG_ROOT "ports\$port"
+            if (-not (Test-Path $sourcePath) -or -not (Get-ChildItem $sourcePath -Force -ErrorAction SilentlyContinue)) {
+              throw "Could not locate the $port source used by vcpkg under $sourcePath."
+            }
+            Copy-Item $sourcePath (Join-Path $nativeBundle "$port-source") -Recurse
+            Copy-Item $portPath (Join-Path $nativeBundle "vcpkg-port-$port") -Recurse
           }
-
-          $x264Bundle = Join-Path $env:RUNNER_TEMP 'x264-source-bundle'
-          New-Item -ItemType Directory -Force $x264Bundle | Out-Null
-          Copy-Item $x264Source.FullName (Join-Path $x264Bundle 'x264') -Recurse
-          Copy-Item (Join-Path $env:VCPKG_ROOT 'ports\x264') (Join-Path $x264Bundle 'vcpkg-port-x264') -Recurse
           $vcpkgVersion = (& vcpkg version | Out-String).Trim()
           @"
-          x264 source used for voxl v$env:VOXL_VERSION
-          Source tree: $($x264Source.FullName)
+          Native dependency sources used for voxl v$env:VOXL_VERSION
           vcpkg version:
           $vcpkgVersion
-          The x264 directory contains the source tree used by the build. The vcpkg-port-x264 directory contains the port recipe and patches.
-          "@ | Set-Content (Join-Path $x264Bundle 'BUILD-SOURCE.txt') -Encoding utf8
-          Compress-Archive -Path (Join-Path $x264Bundle '*') -DestinationPath (Join-Path $releaseDir "x264-source-v$env:VOXL_VERSION.zip")
+          Each *-source directory contains the sources used by the build. Each vcpkg-port-* directory contains the corresponding recipe and patches.
+          "@ | Set-Content (Join-Path $nativeBundle 'BUILD-SOURCE.txt') -Encoding utf8
+          Compress-Archive -Path (Join-Path $nativeBundle '*') -DestinationPath (Join-Path $releaseDir "native-sources-v$env:VOXL_VERSION.zip")
 
           @"
           voxl version: $env:VOXL_VERSION
@@ -139,11 +136,12 @@ jobs:
           body: |
             Windows build of [tembo/voxl](https://github.com/tembo/voxl/tree/v${{ steps.version.outputs.value }}).
 
-            The executable links x264 and is distributed under GPL-2.0. The release includes the corresponding voxl and x264 sources.
+            The executable links x264 and is distributed under GPL-2.0. The release includes the corresponding voxl and native dependency sources.
+          overwrite_files: true
           files: |
             ${{ steps.package.outputs.release_dir }}/voxl.exe
             ${{ steps.package.outputs.release_dir }}/SHA256SUMS.txt
             ${{ steps.package.outputs.release_dir }}/BUILD-INFO.txt
             ${{ steps.package.outputs.release_dir }}/voxl-source-v${{ steps.version.outputs.value }}.zip
-            ${{ steps.package.outputs.release_dir }}/x264-source-v${{ steps.version.outputs.value }}.zip
+            ${{ steps.package.outputs.release_dir }}/native-sources-v${{ steps.version.outputs.value }}.zip
           fail_on_unmatched_files: true
