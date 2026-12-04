@@ -1,0 +1,149 @@
+name: Build voxl for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      voxl_version:
+        description: Upstream tembo/voxl release version (for example 0.4.1)
+        required: true
+        default: 0.4.1
+        type: string
+  push:
+    tags:
+      - 'voxl-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VCPKGRS_TRIPLET: x64-windows-static-md
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg-cache,readwrite
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve upstream version
+        id: version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.voxl_version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $version = if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $env:INPUT_VERSION
+          } else {
+            $env:REF_NAME -replace '^voxl-v', ''
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Expected a stable version such as 0.4.1; received '$version'."
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v4
+        with:
+          repository: tembo/voxl
+          ref: v${{ steps.version.outputs.value }}
+          path: voxl-source
+
+      - uses: dtolnay/rust-toolchain@1.93.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-Windows-x264-libyuv-opus-v1
+
+      - name: Install native libraries and esbuild
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          vcpkg install x264 libyuv opus --triplet $env:VCPKGRS_TRIPLET
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          npm install --global esbuild
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            voxl-source/target
+          key: cargo-Windows-voxl-${{ steps.version.outputs.value }}
+          restore-keys: cargo-Windows-voxl-
+
+      - name: Build voxl
+        working-directory: voxl-source
+        run: cargo build --release --locked
+
+      - name: Package executable and corresponding sources
+        id: package
+        shell: pwsh
+        env:
+          VOXL_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $releaseDir = Join-Path $env:RUNNER_TEMP 'voxl-release'
+          New-Item -ItemType Directory -Force $releaseDir | Out-Null
+          Copy-Item voxl-source\target\release\voxl.exe (Join-Path $releaseDir 'voxl.exe')
+
+          $exeHash = (Get-FileHash (Join-Path $releaseDir 'voxl.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$exeHash  voxl.exe" | Set-Content (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding ascii
+
+          $voxlSourceArchive = Join-Path $releaseDir "voxl-source-v$env:VOXL_VERSION.zip"
+          git -C voxl-source archive --format=zip --output=$voxlSourceArchive HEAD
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not archive the upstream voxl source.'
+          }
+
+          $x264BuildTrees = Join-Path $env:VCPKG_ROOT 'buildtrees\x264\src'
+          $x264Source = Get-ChildItem $x264BuildTrees -Directory -ErrorAction Stop |
+            Where-Object { Test-Path (Join-Path $_.FullName 'configure') } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $x264Source) {
+            throw "Could not locate the x264 source used by vcpkg under $x264BuildTrees."
+          }
+
+          $x264Bundle = Join-Path $env:RUNNER_TEMP 'x264-source-bundle'
+          New-Item -ItemType Directory -Force $x264Bundle | Out-Null
+          Copy-Item $x264Source.FullName (Join-Path $x264Bundle 'x264') -Recurse
+          Copy-Item (Join-Path $env:VCPKG_ROOT 'ports\x264') (Join-Path $x264Bundle 'vcpkg-port-x264') -Recurse
+          $vcpkgVersion = (& vcpkg version | Out-String).Trim()
+          @"
+          x264 source used for voxl v$env:VOXL_VERSION
+          Source tree: $($x264Source.FullName)
+          vcpkg version:
+          $vcpkgVersion
+          The x264 directory contains the source tree used by the build. The vcpkg-port-x264 directory contains the port recipe and patches.
+          "@ | Set-Content (Join-Path $x264Bundle 'BUILD-SOURCE.txt') -Encoding utf8
+          Compress-Archive -Path (Join-Path $x264Bundle '*') -DestinationPath (Join-Path $releaseDir "x264-source-v$env:VOXL_VERSION.zip")
+
+          @"
+          voxl version: $env:VOXL_VERSION
+          upstream source: https://github.com/tembo/voxl/tree/v$env:VOXL_VERSION
+          target: x86_64-pc-windows-msvc
+          native libraries: x264, libyuv, opus via vcpkg ($env:VCPKGRS_TRIPLET)
+          "@ | Set-Content (Join-Path $releaseDir 'BUILD-INFO.txt') -Encoding utf8
+          "release_dir=$releaseDir" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: voxl-v${{ steps.version.outputs.value }}
+          name: voxl v${{ steps.version.outputs.value }} for Windows
+          body: |
+            Windows build of [tembo/voxl](https://github.com/tembo/voxl/tree/v${{ steps.version.outputs.value }}).
+
+            The executable links x264 and is distributed under GPL-2.0. The release includes the corresponding voxl and x264 sources.
+          files: |
+            ${{ steps.package.outputs.release_dir }}\voxl.exe
+            ${{ steps.package.outputs.release_dir }}\SHA256SUMS.txt
+            ${{ steps.package.outputs.release_dir }}\BUILD-INFO.txt
+            ${{ steps.package.outputs.release_dir }}\voxl-source-v${{ steps.version.outputs.value }}.zip
+            ${{ steps.package.outputs.release_dir }}\x264-source-v${{ steps.version.outputs.value }}.zip
+          fail_on_unmatched_files: true
