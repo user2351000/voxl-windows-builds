@@ -176,7 +176,6 @@ jobs:
             Windows build of [tembo/voxl](https://github.com/tembo/voxl/tree/v${{ steps.version.outputs.value }}).
 
             The executable links x264 and is distributed under GPL-2.0. The release includes the corresponding voxl and native dependency sources.
-          overwrite_files: true
           files: |
             ${{ steps.package.outputs.release_dir }}/voxl.exe
             ${{ steps.package.outputs.release_dir }}/SHA256SUMS.txt
