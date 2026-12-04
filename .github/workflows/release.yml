@@ -81,6 +81,52 @@ jobs:
         working-directory: voxl-source
         run: cargo build --release --locked
 
+      - name: Smoke test Windows screen capture
+        shell: pwsh
+        working-directory: voxl-source
+        run: |
+          $env:VOXL_PASSWORD = 'build-smoke'
+          $notepad = Start-Process notepad -PassThru
+          $stdout = Join-Path $env:RUNNER_TEMP 'voxl-smoke.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'voxl-smoke.stderr.log'
+          $voxl = Start-Process target\release\voxl.exe `
+            -ArgumentList @('--addr=127.0.0.1', '--port=6901') `
+            -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              if ($voxl.HasExited) {
+                throw "voxl exited during startup. $((Get-Content $stderr -Raw -ErrorAction SilentlyContinue))"
+              }
+              try {
+                Invoke-WebRequest -Uri 'http://127.0.0.1:6901/healthz' -TimeoutSec 2 | Out-Null
+                $ready = $true
+                break
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $ready) {
+              throw 'voxl did not become ready for the Windows screen-capture smoke test.'
+            }
+
+            $screenshot = Join-Path $env:RUNNER_TEMP 'voxl-smoke.png'
+            Invoke-WebRequest `
+              -Uri 'http://127.0.0.1:6901/screenshot' `
+              -Headers @{ Authorization = 'Bearer build-smoke' } `
+              -OutFile $screenshot
+            if ((Get-Item $screenshot).Length -lt 1000) {
+              throw 'voxl returned an empty or incomplete Windows desktop screenshot.'
+            }
+          } finally {
+            if (-not $voxl.HasExited) {
+              Stop-Process -Id $voxl.Id -Force -ErrorAction SilentlyContinue
+            }
+            if (-not $notepad.HasExited) {
+              Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - name: Package executable and corresponding sources
         id: package
         shell: pwsh
