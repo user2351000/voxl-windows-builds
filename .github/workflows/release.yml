@@ -129,7 +129,7 @@ jobs:
           target: x86_64-pc-windows-msvc
           native libraries: x264, libyuv, opus via vcpkg ($env:VCPKGRS_TRIPLET)
           "@ | Set-Content (Join-Path $releaseDir 'BUILD-INFO.txt') -Encoding utf8
-          "release_dir=$releaseDir" >> $env:GITHUB_OUTPUT
+          "release_dir=$($releaseDir.Replace('\', '/'))" >> $env:GITHUB_OUTPUT
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -141,9 +141,9 @@ jobs:
 
             The executable links x264 and is distributed under GPL-2.0. The release includes the corresponding voxl and x264 sources.
           files: |
-            ${{ steps.package.outputs.release_dir }}\voxl.exe
-            ${{ steps.package.outputs.release_dir }}\SHA256SUMS.txt
-            ${{ steps.package.outputs.release_dir }}\BUILD-INFO.txt
-            ${{ steps.package.outputs.release_dir }}\voxl-source-v${{ steps.version.outputs.value }}.zip
-            ${{ steps.package.outputs.release_dir }}\x264-source-v${{ steps.version.outputs.value }}.zip
+            ${{ steps.package.outputs.release_dir }}/voxl.exe
+            ${{ steps.package.outputs.release_dir }}/SHA256SUMS.txt
+            ${{ steps.package.outputs.release_dir }}/BUILD-INFO.txt
+            ${{ steps.package.outputs.release_dir }}/voxl-source-v${{ steps.version.outputs.value }}.zip
+            ${{ steps.package.outputs.release_dir }}/x264-source-v${{ steps.version.outputs.value }}.zip
           fail_on_unmatched_files: true
