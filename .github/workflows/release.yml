@@ -83,7 +83,7 @@ jobs:
           $stdout = Join-Path $env:RUNNER_TEMP 'voxl-smoke.stdout.log'
           $stderr = Join-Path $env:RUNNER_TEMP 'voxl-smoke.stderr.log'
           $voxl = Start-Process target\release\voxl.exe `
-            -ArgumentList @('--addr=127.0.0.1', '--port=6901') `
+            -ArgumentList @('--addr=127.0.0.1', '--port=6901', '--audio-enabled=false') `
             -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $ready = $false
